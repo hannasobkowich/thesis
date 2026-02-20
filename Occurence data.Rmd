@@ -1,0 +1,115 @@
+---
+title: "Bison Occurence"
+output: html_notebook
+editor_options: 
+  chunk_output_type: console
+---
+
+```{r}
+###Load libraries
+library(sf)
+library(dplyr)
+library(spThin)
+library(terra)
+```
+
+### Check occurence data spatially
+# Load in excel sheets
+# Transform dataframes to spatvectors for map processing 
+```{r}
+# Grab area of interest
+gadm = st_read("C:/Users/hanna/thesis/GADM/gadm_boundary.shp")
+
+# Load in occurrence data
+  # GBIF
+  gbif_df = read.csv("C:/Users/hanna/OneDrive/Desktop/FRST 498/bison occurence/GBIF bison data.csv") 
+  head(gbif_df)
+  
+  # iNaturalist
+  inat_df = read.csv("C:/Users/hanna/OneDrive/Desktop/FRST 498/bison occurence/iNaturalist bison data.csv") 
+  head(inat_df)
+  
+  #Sheppard paper (2025)
+  shep_df = read.csv("C:/Users/hanna/OneDrive/Desktop/FRST 498/bison occurence/Sheppard et al., 2025 bison data.csv")
+  head(shep_df)
+
+# Transform dataframes to shapefile for plotting
+  # GBIF
+  gbif_sf = st_as_sf( 
+    gbif_df,
+    coords = c("decimalLongitude", "decimalLatitude"),
+    crs = 4326)
+  # iNat
+  inat_sf = st_as_sf(
+    inat_df,
+    coords = c("longitude", "latitude"),
+    crs = 4326)
+  # GPS collar data
+  shep_sf = st_as_sf(
+    shep_df,
+    coords = c("lon", "lat"),
+    crs = 4326)
+
+# Check points on map
+plet(c(vect(shep_sf), vect(gbif_sf), vect(inat_sf))) # one point in Alaska to remove
+
+```
+
+### Spatially thin data set to 1km
+# Alaska point & duplicates removed manually
+# Randomly select 100 points from GPS data to reduce correlation (clumping)
+```{r}
+# Add spreadsheet
+occurrences = read.csv("C:/Users/hanna/OneDrive/Desktop/FRST 498/bison occurence/full bison occurence.csv")
+
+# Keep GBIF and iNaturalist
+keep_points = occurrences[occurrences$source %in% c("GBIF", "iNaturalist"), ]
+
+# Randomly sample Sheppard 2025 data (100)
+sheppard = occurrences[occurrences$source == "Sheppard", ] # grab only sheppard
+set.seed(123)  # for reproducibility
+sheppard_sample = sheppard[sample(nrow(sheppard), 100), ]
+
+# Combine sampled points with GBIF & iNaturlist data refined
+refined_occurrences = rbind(keep_points, sheppard_sample)
+
+# Save refined version
+write.csv(refined_occurrences,
+          "C:/Users/hanna/thesis/refined_occurences.csv",
+          row.names = FALSE)
+
+# Thin the data
+bison_thin = spThin::thin(
+  refined_occurrences,
+  lat.col = "lat",
+  long.col = "long",
+  spec.col = "species",
+  thin.par = 1,        # 1 km minimum distance
+  reps = 1,
+  locs.thinned.list.return = TRUE,
+  out.dir  = "C:/Users/hanna/thesis/",
+  out.base = "bison_thinned_1km"
+)[[1]]
+
+bison_sf = st_as_sf(
+    bison_thin,
+    coords = c("Longitude", "Latitude"),
+    crs = 4326)
+plet(vect(bison_sf))
+
+
+# Test
+occ_df = read.csv("C:/Users/hanna/thesis/bison_thinned_1km.csv") 
+head(occ_df)
+
+# Transform to shapefile for plotting
+occ_sf = st_as_sf( 
+    occ_df,
+    coords = c("long", "lat"),
+    crs = 4326)
+
+# Plot
+plet(vect(occ_sf))
+
+```
+

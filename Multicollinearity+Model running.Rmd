@@ -1,0 +1,201 @@
+---
+title: "R Notebook"
+output: html_notebook
+editor_options: 
+  chunk_output_type: console
+---
+
+### Combining environmental predictors into a raster stack test multicollinearity
+# env_stack = set of bio & environmental files
+# model_layers = refined set of bio & environmental files, exluding correlated predictor variables
+
+```{r}
+###Load packages
+library(terra)
+
+###Load in environmental layers 
+env_dir = "C:/Users/hanna/thesis/clipped layers" #load all layers
+env_files = list.files( #add them into R
+  env_dir,
+  pattern = "\\.asc$",
+  full.names = TRUE
+)
+env_files #names in wrong order
+
+# Sort names
+library(gtools)
+env_files_sorted =mixedsort(env_files)
+env_files_sorted
+
+# Combine into a raster stack
+env_stack = rast(env_files_sorted) # Load in correct order
+sources(env_stack)
+
+# Rename 
+new_names = c(
+  paste0("bio", 1:19),
+  "elevation",
+  "hfpi",
+  "landcover",
+  "ndvi",
+  "tri"
+)
+names(env_stack) = new_names
+names(env_stack)
+
+# Plot to check everything looks right
+plot(env_stack[[c("elevation", "hfpi", "ndvi", "landcover", "tri")]]) # looks good
+plot(env_stack[[c(1, 6, 12)]]) # looks good
+
+```
+
+
+### Testing multicollinearity using pairwise and VIF
+# First runs pairwise test with either Pearson or Spearman (r>0.7)
+# Second tests the correlated pairs through VIF, elimanting the one with the larger VIF score 
+```{r}
+# Download new package
+install.packages(sdm)
+library(sdm)
+library(usdm)
+
+# Test multicollinearity
+cor_variables1 = vifcor(env_stack, th = 0.7, method = "pearson")
+cor_variables1
+
+cor_variables2 = vifcor(env_stack, th = 0.8, method = "pearson")
+cor_variables2
+
+cor_variables3 = vifcor(env_stack, th = 0.7, method = "spearman") # choosing this method based on other papers (and less variables)
+cor_variables3
+
+cor_variables4 = vifcor(env_stack, th = 0.8, method = "spearman") 
+cor_variables4
+
+###Remove correlated variables from raster
+env_stack = exclude(env_stack, cor_variables3)
+env_stack
+writeRaster(
+  env_stack,
+  "C:/Users/hanna/thesis/output/reduced variable set.tif"
+)
+env_stack = rast("C:/Users/hanna/thesis/output/reduced variable set.tif")
+env_stack #all good!
+names(env_stack)
+
+```
+### Running model
+# Use sdm function
+# Need to generate background points to get present/psuedo-absence data
+# Use sub-sampling 
+# Run 5 different models with 10 replicates
+```{r}
+### Load in occurence data, thinned
+bison_data = read.csv("C:/Users/hanna/thesis/bison_thinned_1km.csv")
+bison_data$species = 1
+
+###Turn into spatvector
+bison_sp = vect(bison_data,
+                 geom = c("long", "lat"),
+                 crs = "EPSG:4326")
+plet(bison_sp)
+
+# Generate data using sdmdata()
+model_data = sdmData(
+    species~.,
+    bison_sp,
+    env_stack,
+    categorical = "landcover",
+    bg = list(n = 1000, method = "gRandom")
+  )
+model_data
+
+# Generate models with 20% testing & subsampling 
+  # Maxent
+    maxent = sdm(
+      formula = species ~ .,
+      data = model_data,
+      methods = c('maxent'),
+      replication = 'sub',
+      test.percent = 20,   # 20% withheld for testing
+      n = 10
+    )
+    maxent
+    gui(maxent) #shows output - missing AUC curves
+    getEvaluation(maxent)
+    maxent@models
+
+  # BRT (boosted regression tree)
+    brt = sdm(
+    formula = species ~ .,
+    data = model_data,
+    methods = 'brt',
+    replication = 'sub',
+    test.percent = 20,   # 20% withheld for testing
+    n = 10
+  )
+    brt
+    gui(brt)
+    getEvaluation(brt)
+    brt@models
+    
+    # GLM (generalized linear model)
+    glm = sdm(
+    formula = species ~ .,
+    data = model_data,
+    methods = 'glm',
+    replication = 'sub',
+    test.percent = 20,   # 20% withheld for testing
+    n = 10
+  )
+    glm
+    gui(glm)
+    getEvaluation(glm)
+    
+    # GAM (generalized additive model)
+    gam = sdm(
+    formula = species ~ .,
+    data = model_data,
+    methods = 'gam',
+    replication = 'sub',
+    test.percent = 20,   # 20% withheld for testing
+    n = 10
+  )
+    gam
+    gui(gam)
+    getEvaluation(gam)
+    
+    # RF (grandom forest)
+    rf = sdm(
+    formula = species ~ .,
+    data = model_data,
+    methods = 'rf',
+    replication = 'sub',
+    test.percent = 20,   # 20% withheld for testing
+    n = 10
+  )
+    rf
+    gui(rf)
+    getEvaluation(rf)
+  
+  
+# Create suitabilty maps
+  # Maxent
+  maxent_maps = predict(maxent, env_stack)
+  plot(maxent_maps)
+  
+  #brt
+  brt_maps = predict(brt, env_stack)
+  plot(brt_maps)
+
+###Save raster
+writeRaster(
+  maxent_maps_mem,
+  "C:/Users/hanna/thesis/output/maxent_maps.tif", #save file
+  overwrite = TRUE
+)
+
+###Try ensemble
+ensemble_test = ensemble(, predict)
+plot(ensemble_test)
+```

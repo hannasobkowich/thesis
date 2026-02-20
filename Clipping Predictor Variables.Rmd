@@ -1,0 +1,282 @@
+---
+title: "Clipping environmental predictor variables"
+output: html_notebook
+editor_options: 
+  chunk_output_type: console
+---
+
+
+```{r}
+### Install packages
+library(sf)
+library(terra)
+
+```
+
+
+### Load country shapefiles
+# Want Canada + Alaska
+# Crop to make modelling easier ()
+# Merge the two 
+```{r}
+### Load USA
+usa = st_read("C:/Users/hanna/thesis/GADM/gadm41_USA_1.shp")
+plot(usa$geometry)
+
+# Remove weird isalnd to the right
+usa_cropped = usa %>%
+  st_crop(xmin = -180, xmax = -60, ymin = 10, ymax = 75)
+
+# Plot to check
+usa_gadm = usa_cropped$geometry
+plot(usa_gadm); title("USA")
+
+# Grab only Alaska
+alaska = usa_cropped[usa_cropped$NAME_1 == "Alaska", ]
+
+# Plot to check
+plot(alaska$geometry);title("Alaska")
+crs(alaska)
+
+### Load Canada with provinces
+canada = st_read("C:/Users/hanna/thesis/GADM/gadm41_CAN_1.shp")
+plot(canada$geometry)
+crs(canada)
+
+# Select specific provinces
+keep_prov = c(
+  "Yukon",
+  "British Columbia",
+  "Alberta",
+  "Saskatchewan",
+  "Manitoba",
+  "Northwest Territories"
+)
+canada = canada[canada$NAME_1 %in% keep_prov, ]
+plot(canada$geometry); title("Selected Canada provinces") # worked
+
+### Merge the two files
+gadm_boundary = rbind(
+  alaska[, "geometry"],   # keep only geometry column
+  canada[, "geometry"]
+)
+
+# Plot to check
+plot(st_geometry(gadm_boundary))
+title("Alaska + Canada")
+
+
+#Save as shapefile
+st_write(gadm_boundary,
+         "C:/Users/hanna/thesis/GADM/gadm_boundary.shp",
+         delete_layer = TRUE)
+#Test
+gadm = st_read("C:/Users/hanna/thesis/GADM/gadm_boundary.shp")
+plot(gadm$geometry); title("Test")
+
+
+```
+
+
+### Clip bioclimatic variables (19)
+# Create rasterstack for easier processing
+# Must mask then clip
+# Save to clipped layers
+```{r}
+# Load all TIFFs in a folder into a raster stack
+bio_files = list.files("C:/Users/hanna/thesis/biorasters", pattern = "\\.tif$", full.names = TRUE)
+bio_files # wrong order!
+
+# Sort by number
+library(gtools)
+bio_files_sorted =mixedsort(bio_files)
+bio_files_sorted
+
+# Now make stack
+bioclim = rast(bio_files_sorted)
+sources(bioclim) # is now right
+
+# Check bioclim
+plot(bioclim[[12]]); title("Example Bioclim Layer")
+
+# Crop to bounding box of country
+bioclim_crop = crop(bioclim, gadm)
+
+# Mask to exact polygon shape
+bioclim_clip = mask(bioclim_crop, gadm)
+
+#Inspect
+plot(bioclim_clip[[6]])
+title("Bioclim Layer Clipped to GADM")
+
+# Set output folder
+out_dir = "C:/Users/hanna/thesis/clipped layers/"
+
+# Loop through all layers (should be 19)
+for (i in 1:nlyr(bioclim_clip)) {
+  
+  # Create filename for each layer
+  out_file = paste0(out_dir, "bioclim_clip_", i, ".asc")
+  
+  # Write layer i as ASCII
+  writeRaster(
+    bioclim_clip[[i]],
+    filename = out_file,
+    filetype = "AAIGrid",
+    overwrite = TRUE
+  )
+  
+  print(paste("Saved:", out_file))
+}
+
+# Test downloads
+bio10 = rast("C:/Users/hanna/thesis/clipped layers/bioclim_clip_10.asc")
+plot(bio10); title("bio 10")
+
+
+```
+
+
+### Ensure layers have same extent and crs
+# Resample to bioclimatic layers 
+# CRS = WSG 84
+```{r}
+# Load in environmental layers 
+env_dir = "C:/Users/hanna/thesis/enviro layers" #load all layers
+env_files = list.files( #add them into R
+  env_dir,
+  pattern = "\\.tif$",
+  full.names = TRUE
+)
+env_files #output
+
+# Stack files
+enviro = rast(env_files) # extents don't match; fix this
+
+# Load in seperately
+elev = rast("C:/Users/hanna/thesis/enviro layers/wc2.1_30s_elev.tif")
+hfpi = rast("C:/Users/hanna/thesis/enviro layers/hfp2018.tif")
+lc   = rast("C:/Users/hanna/thesis/enviro layers/HYBMAP_IGBP_2020_LC.tif")
+ndvi = rast("C:/Users/hanna/thesis/enviro layers/GN_eVSH_NDVI.2012.142-152.1KM.VI_NDVI.001.2023110082721.tif")
+tri = rast("C:/Users/hanna/thesis/enviro layers/tri_1KMmd_GMTEDmd.tif")
+
+# Find out which extent aren't matching
+ext(bio3_full) #-180
+ext(elev) #-180
+ext(hfpi) #-18040
+ext(lc) #-179.15
+ext(ndvi) #-180.000029...
+ext(tri)#x, x, -56, 84
+
+# Check CRS
+crs(bio3_full) #WGS 84
+crs(elev) #WGS 84
+crs(hfpi) #World Mollweide
+crs(lc) #WGS 84
+crs(ndvi) #WGS 84
+crs(tri) #WGS 84
+
+# Convert hfpi
+hfpi_wgs84 = project(hfpi, "EPSG:4326")
+plot(hfpi_wgs84)
+
+### Resample lc, ndvi, hfpi, ndvi, & tri to bioclimatic
+
+# lc
+lc_fixed = resample(lc, bio3_full, method = "bilinear") 
+writeRaster(
+  lc_fixed,
+  "C:/Users/hanna/thesis/enviro layers/landcover_resampled.tif", #save file
+  overwrite = TRUE
+)
+
+lc = rast("C:/Users/hanna/thesis/enviro layers/landcover_resampled.tif") # test
+plot(lc); title("lc resampled")
+ext(lc)
+
+
+# hfpi
+hfpi_fixed = resample(hfpi_wgs84, elev, method = "bilinear") 
+writeRaster(
+  hfpi_fixed,
+  filename = "C:/Users/hanna/thesis/enviro layers/hfpi_resample.tif", #save file
+  filetype = "GTiff",
+  overwrite = TRUE
+)
+plot(hfpi_fixed)
+
+hfpi = rast("C:/Users/hanna/thesis/enviro layers/hfpi_resample.tif") # test
+plot(hfpi); title('hfpi resample')
+ext(hfpi) # worked!
+
+# ndvi
+ndvi_fixed = resample(ndvi, bio3_full, method = "bilinear") 
+writeRaster(
+  ndvi_fixed,
+  "C:/Users/hanna/thesis/enviro layers/ndvi_resampled.tif", #save file
+  overwrite = TRUE
+)
+
+ndvi = rast("C:/Users/hanna/thesis/enviro layers/ndvi_resampled.tif") # test
+plot(ndvi); title("ndvi resampled")
+ext(ndvi) # worked!
+
+# tri
+tri_fixed = resample(tri, bio3_full, method = "bilinear") 
+writeRaster(
+  tri_fixed,
+  "C:/Users/hanna/thesis/enviro layers/tri_resampled.tif", #save file
+  overwrite = TRUE
+)
+
+tri = rast("C:/Users/hanna/thesis/enviro layers/tri_resampled.tif") # test
+plot(tri); title("tri resampled")
+ext(tri) # worked!
+
+```
+
+### Clip other enviromental variables (5)
+# Create rasterstack for easier processing
+# Must mask then clip
+# Save to clipped layers
+```{r}
+# Assemble to raster stack
+enviro = rast(list(elev, hfpi, lc, ndvi, tri))
+names(enviro)
+
+# Rename for simplicty 
+new_names = c( 
+  "elevation",
+  "hfpi",
+  "landcover",
+  "ndvi",
+  "tri"
+)
+names(enviro) = new_names  
+plot(enviro[['ndvi']]) #check via plotting
+
+# Crop to gadm boundary
+enviro_crop = crop(enviro, gadm)
+
+# Mask to exact polygon shape 
+enviro_clip = mask(enviro_crop, gadm)
+
+#Inspect
+plot(enviro_clip[["ndvi"]]); title("Enviromental Layer Clipped to GADM")
+
+# Loop through all layers (should be 5)
+for (nm in names(enviro_clip)) {
+  writeRaster(
+    enviro_clip[[nm]],
+    filename = file.path(out_dir, paste0(nm, "_clip.asc")),
+    overwrite = TRUE
+  )
+  
+}
+
+# Test downloads
+hfpi_clip = rast("C:/Users/hanna/thesis/clipped layers/hfpi_clip.asc")
+plot(hfpi_clip); title("hfpi")
+
+```
+
